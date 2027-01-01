@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>NYT · Propósitos</title>
+  <meta name="description" content="Seguimiento personal de propósitos diarios.">
+  <meta name="theme-color" content="#0d1117">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="NYT">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <nav class="nav" aria-label="Secciones">
+    <button type="button" data-go="today" aria-current="page">Hoy</button>
+    <button type="button" data-go="calendar">Año</button>
+    <button type="button" data-go="purposes">Propósitos</button>
+    <button type="button" data-go="settings">Ajustes</button>
+  </nav>
+
+  <div class="app">
+    <header class="top">
+      <h1 class="brand">NYT <span>New Year Tracker</span></h1>
+      <button type="button" class="sync-pill" id="sync-pill" data-state="local">Local</button>
+    </header>
+
+    <p class="banner" id="banner" hidden></p>
+
+    <section class="view active" id="view-today" data-view="today">
+      <div class="day-nav">
+        <button type="button" class="icon-btn" id="prev-day" aria-label="Día anterior">‹</button>
+        <div class="day-heading">
+          <h2 id="today-title">Hoy</h2>
+          <p id="today-date" class="hint"></p>
+        </div>
+        <button type="button" class="icon-btn" id="next-day" aria-label="Día siguiente">›</button>
+      </div>
+      <div class="progress">
+        <strong id="today-count">0 / 0</strong>
+        <p id="today-caption">Añade propósitos para empezar.</p>
+        <div class="bar" aria-hidden="true"><i id="today-bar"></i></div>
+      </div>
+      <div class="row today-actions">
+        <button type="button" class="btn" id="go-today">Ir a hoy</button>
+      </div>
+      <div class="list" id="today-list"></div>
+    </section>
+
+    <section class="view" id="view-calendar" data-view="calendar">
+      <div class="year-bar">
+        <button type="button" class="icon-btn" id="prev-year" aria-label="Año anterior">‹</button>
+        <h2 id="year-title">2027</h2>
+        <button type="button" class="icon-btn" id="next-year" aria-label="Año siguiente">›</button>
+      </div>
+      <div class="cal-wrap">
+        <div class="cal-board">
+          <div class="cal-weekdays" aria-hidden="true"></div>
+          <div class="cal" id="calendar" role="grid" aria-label="Calendario anual"></div>
+        </div>
+      </div>
+      <p class="hint cal-hint">Desliza para ver el año. Toca un día para el detalle.</p>
+      <div class="legend" aria-hidden="true">
+        Menos
+        <i class="swatch l0"></i>
+        <i class="swatch l1"></i>
+        <i class="swatch l2"></i>
+        <i class="swatch l3"></i>
+        <i class="swatch l4"></i>
+        <i class="swatch l5"></i>
+        Más
+      </div>
+      <div class="detail" id="day-detail">
+        <p class="hint">Toca un día para ver el detalle y corregir marcas.</p>
+      </div>
+    </section>
+
+    <section class="view" id="view-purposes" data-view="purposes">
+      <form class="add-form" id="add-form">
+        <label>Nuevo propósito
+          <input id="new-title" type="text" maxlength="80" autocomplete="off" placeholder="Ej. Caminar 30 minutos">
+        </label>
+        <button type="submit" class="btn primary">Añadir</button>
+      </form>
+      <h2 class="section-title">Activos</h2>
+      <div class="list" id="purpose-list"></div>
+      <h2 class="section-title">Archivados</h2>
+      <div class="list" id="archived-list"></div>
+    </section>
+
+    <section class="view" id="view-settings" data-view="settings">
+      <form class="settings-form" id="settings-form">
+        <label>Token de GitHub
+          <input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_…">
+        </label>
+        <p class="hint">Se guarda solo en este dispositivo. Nunca va al código ni al repositorio público.</p>
+        <label>Repositorio de datos
+          <input id="repo" type="text" autocomplete="off" spellcheck="false" placeholder="jacagi/nyt-data">
+        </label>
+        <label>Rama
+          <input id="branch" type="text" autocomplete="off" spellcheck="false">
+        </label>
+        <label>Ruta del archivo
+          <input id="path" type="text" autocomplete="off" spellcheck="false">
+        </label>
+        <div class="row">
+          <button type="submit" class="btn primary">Guardar y sincronizar</button>
+          <button type="button" class="btn" id="sync-now">Sincronizar ahora</button>
+        </div>
+        <div class="row">
+          <button type="button" class="btn danger" id="forget-token">Olvidar token</button>
+        </div>
+      </form>
+      <p class="hint" id="settings-status"></p>
+      <p class="hint">El día se calcula en Europe/Madrid. Sin token o sin red, la app usa la caché local y sube los cambios al recuperar la conexión.</p>
+    </section>
+  </div>
+
+  <dialog id="edit-dialog">
+    <form method="dialog" id="edit-form">
+      <h3>Editar propósito</h3>
+      <label>Título
+        <input id="edit-title" type="text" maxlength="80">
+      </label>
+      <menu>
+        <button type="submit" class="btn" value="cancel">Cancelar</button>
+        <button type="submit" class="btn primary" value="save">Guardar</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

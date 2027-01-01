@@ -1,0 +1,42 @@
+# Publica la app estática. Javier activa Pages en el repositorio; este flujo no cambia ajustes.
+name: Publicar la página
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the page
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Put the site together
+        run: |
+          mkdir _site
+          cp -r index.html css js icons manifest.webmanifest sw.js _site/
+      - name: Set up Pages
+        uses: actions/configure-pages@v5
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
