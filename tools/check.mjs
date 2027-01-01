@@ -12,6 +12,19 @@ import {
   setMark,
 } from "../js/model.js";
 import { decodeBase64, encodeBase64 } from "../js/github.js";
+import {
+  conflictBody,
+  datesWithNotes,
+  emptyEntry,
+  emptyJournal,
+  hasJournalContent,
+  journalDayFromName,
+  journalPath,
+  mergeJournal,
+  parseJournal,
+  serializeJournal,
+  touchEntry,
+} from "../js/journal.js";
 import { DEFAULT_SETTINGS } from "../js/storage.js";
 
 assert.equal(DEFAULT_SETTINGS.owner, "jacagi");
@@ -105,5 +118,96 @@ assert.equal(mergedLater.days["2027-01-02"].marks.p_b.done, true);
 const json = serialize(merged);
 assert.match(json, /"version": 1/);
 assert.equal(decodeBase64(encodeBase64("Propósito ñ")), "Propósito ñ");
+assert.equal(JSON.parse(json).days["2027-01-02"].note, undefined);
+assert.doesNotMatch(json, /Hoy caminé/);
+
+assert.equal(journalPath("2027-01-01"), "journal/2027-01-01.md");
+assert.equal(journalDayFromName("2027-01-01.md"), "2027-01-01");
+assert.equal(journalDayFromName("nyt.json"), null);
+
+const parsed = parseJournal(
+  `---
+date: 2027-01-01
+kind: daily
+mood: 4
+updatedAt: 2027-01-01T21:10:00.000Z
+tags: casa
+---
+
+Hoy caminé y leí un rato.
+`,
+  "2027-01-01",
+);
+assert.equal(parsed.mood, 4);
+assert.equal(parsed.body, "Hoy caminé y leí un rato.");
+assert.equal(parsed.extra.tags, "casa");
+assert.equal(parsed.kind, "daily");
+
+const roundtrip = parseJournal(serializeJournal(parsed), "2027-01-01");
+assert.equal(roundtrip.mood, 4);
+assert.equal(roundtrip.body, parsed.body);
+assert.equal(roundtrip.extra.tags, "casa");
+assert.match(serializeJournal(parsed), /^---\ndate: 2027-01-01\nkind: daily\nmood: 4\n/);
+
+const plain = parseJournal("Nota sin front matter\n", "2027-01-02");
+assert.equal(plain.body, "Nota sin front matter");
+assert.equal(plain.mood, null);
+
+const withRule = parseJournal(
+  `---
+date: 2027-01-06
+kind: daily
+---
+
+Antes
+---
+Después
+`,
+  "2027-01-06",
+);
+assert.equal(withRule.body, "Antes\n---\nDespués");
+
+const invalidMood = parseJournal("---\ndate: 2027-01-03\nmood: 9\n---\n\nX\n", "2027-01-03");
+assert.equal(invalidMood.mood, null);
+
+let localNote = emptyEntry("2027-01-04");
+localNote = touchEntry(localNote, { body: "Texto del teléfono", mood: 5 });
+localNote.sha = "aaa";
+localNote.base = { mood: 3, body: "Base", extra: {}, updatedAt: "2027-01-04T10:00:00.000Z", sha: "aaa" };
+
+const remoteSameBase = emptyEntry("2027-01-04");
+remoteSameBase.body = "Base";
+remoteSameBase.mood = 3;
+remoteSameBase.sha = "bbb";
+const keptLocal = mergeJournal(localNote, remoteSameBase, localNote.base);
+assert.equal(keptLocal.body, "Texto del teléfono");
+assert.equal(keptLocal.mood, 5);
+assert.equal(keptLocal.conflict, false);
+
+const remoteOther = emptyEntry("2027-01-04");
+remoteOther.body = "Texto del portátil";
+remoteOther.mood = 2;
+remoteOther.sha = "ccc";
+const conflicted = mergeJournal(localNote, remoteOther, localNote.base);
+assert.equal(conflicted.conflict, true);
+assert.match(conflicted.body, /Texto del teléfono/);
+assert.match(conflicted.body, /Texto del portátil/);
+assert.match(conflicted.body, /Otra versión/);
+assert.equal(conflicted.body, conflictBody("Texto del teléfono", "Texto del portátil"));
+
+const extended = mergeJournal(
+  { ...localNote, body: "Hola mundo", base: { ...localNote.base, body: "Hola" } },
+  { ...remoteOther, body: "Hola", mood: 5 },
+  { ...localNote.base, body: "Hola" },
+);
+assert.equal(extended.body, "Hola mundo");
+assert.equal(extended.conflict, false);
+
+const journal = emptyJournal();
+journal.index.dates = ["2027-01-01"];
+journal.entries["2027-01-04"] = localNote;
+assert.equal(datesWithNotes(journal).has("2027-01-01"), true);
+assert.equal(datesWithNotes(journal).has("2027-01-04"), true);
+assert.equal(hasJournalContent(emptyEntry("2027-01-05")), false);
 
 console.log("ok", JSON.parse(json).purposes.length, "purposes");

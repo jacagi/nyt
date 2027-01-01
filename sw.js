@@ -1,4 +1,4 @@
-const CACHE = "nyt-shell-v3";
+const CACHE = "nyt-shell-v4";
 const SHELL = [
   "./",
   "./index.html",
@@ -6,6 +6,7 @@ const SHELL = [
   "./js/app.js",
   "./js/dates.js",
   "./js/model.js",
+  "./js/journal.js",
   "./js/storage.js",
   "./js/github.js",
   "./js/sync.js",

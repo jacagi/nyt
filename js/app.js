@@ -23,12 +23,22 @@ import {
   restorePurpose,
   setMark,
 } from "./model.js";
-import { clearToken, loadCache, loadSettings, repoSlug, saveCache, saveSettings } from "./storage.js";
-import { syncNow } from "./sync.js";
+import {
+  MOODS,
+  datesWithNotes,
+  emptyEntry,
+  hasJournalContent,
+  journalDirty,
+  moodInfo,
+  touchEntry,
+} from "./journal.js";
+import { clearToken, loadCache, loadJournal, loadSettings, repoSlug, saveCache, saveJournal, saveSettings } from "./storage.js";
+import { pullJournalDay, syncNow } from "./sync.js";
 
 const state = {
   settings: loadSettings(),
   cache: loadCache(),
+  journal: loadJournal(),
   view: "today",
   day: todayISO(),
   year: yearOf(todayISO()),
@@ -37,12 +47,28 @@ const state = {
   syncing: false,
   status: "local",
   message: "",
+  noteDay: null,
+  noteSaving: false,
 };
 
 const $ = (id) => document.getElementById(id);
+const loadingDays = new Set();
 
 function persist() {
   saveCache(state.cache);
+  saveJournal(state.journal);
+}
+
+function entryFor(day) {
+  if (!state.journal.entries[day]) state.journal.entries[day] = emptyEntry(day);
+  return state.journal.entries[day];
+}
+
+function rememberNoteDate(day, present) {
+  const dates = new Set(state.journal.index.dates);
+  if (present) dates.add(day);
+  else dates.delete(day);
+  state.journal.index = { ...state.journal.index, dates: [...dates].sort() };
 }
 
 function setStatus(status, message) {
@@ -71,6 +97,10 @@ function setStatus(status, message) {
   $("settings-status").textContent = state.message;
 }
 
+function combinedDirty() {
+  return Boolean(state.cache.dirty || journalDirty(state.journal));
+}
+
 function markDirty() {
   state.cache.dirty = true;
   persist();
@@ -86,29 +116,41 @@ function scheduleSync() {
   }, 600);
 }
 
+function visibleJournalDays() {
+  if (state.view === "today") return [state.day];
+  if (state.view === "calendar") return [state.selectedDay];
+  return [];
+}
+
 async function runSync() {
   if (state.syncing) return;
+  flushNote();
   if (!state.settings.token) {
     setStatus("local", "Sin token: los datos se quedan en este dispositivo.");
+    renderNoteStatus();
     return;
   }
   state.syncing = true;
   setStatus("syncing", "Sincronizando…");
+  renderNoteStatus();
   try {
-    const result = await syncNow(state.settings, state.cache);
+    const result = await syncNow(state.settings, state.cache, state.journal, visibleJournalDays());
     state.cache = result.cache;
+    if (result.journal) state.journal = result.journal;
     persist();
     setStatus(result.status, result.message);
     render();
   } catch (err) {
     const offline = err.status === 0 || navigator.onLine === false;
     setStatus(offline ? "offline" : "error", err.message || "No se pudo sincronizar.");
+    renderNoteStatus();
   } finally {
     state.syncing = false;
   }
 }
 
 function showView(name) {
+  flushNote();
   state.view = name;
   for (const view of document.querySelectorAll(".view")) {
     view.classList.toggle("active", view.dataset.view === name);
@@ -118,6 +160,173 @@ function showView(name) {
     else button.removeAttribute("aria-current");
   }
   render();
+  if (name === "today") ensureJournalDay(state.day);
+  if (name === "calendar") ensureJournalDay(state.selectedDay);
+}
+
+function autosizeNote() {
+  const note = $("day-note");
+  note.style.height = "auto";
+  note.style.height = `${Math.max(148, note.scrollHeight)}px`;
+}
+
+function renderNoteStatus() {
+  const el = $("note-status");
+  if (!el) return;
+  const entry = entryFor(state.day);
+  let status = "saved";
+  let label = "Guardado";
+  if (state.noteSaving) {
+    status = "saving";
+    label = "Guardando…";
+  } else if (entry.conflict) {
+    status = "conflict";
+    label = "Revisar fusión";
+  } else if (!entry.loaded && state.settings.token && navigator.onLine !== false) {
+    status = "saving";
+    label = "Cargando…";
+  } else if (state.syncing && entry.dirty) {
+    status = "saving";
+    label = "Sincronizando…";
+  } else if (entry.dirty && state.settings.token) {
+    status = "pending";
+    label = navigator.onLine === false ? "Pendiente · sin red" : "Pendiente";
+  } else if (entry.dirty) {
+    status = "saved";
+    label = "Guardado en este dispositivo";
+  } else if (state.settings.token && entry.sha) {
+    status = "synced";
+    label = "Sincronizado";
+  } else if (!hasJournalContent(entry)) {
+    label = "Vacío";
+  }
+  el.dataset.state = status;
+  el.textContent = label;
+}
+
+function renderMood(day) {
+  const root = $("mood-picker");
+  const current = entryFor(day).mood;
+  if (!root.childElementCount) {
+    for (const mood of MOODS) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.mood = String(mood.value);
+      button.textContent = mood.emoji;
+      button.title = mood.label;
+      button.setAttribute("aria-label", mood.label);
+      button.addEventListener("click", () => setMood(Number(button.dataset.mood)));
+      root.append(button);
+    }
+  }
+  for (const button of root.querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(Number(button.dataset.mood) === current));
+  }
+}
+
+function renderJournal() {
+  const day = state.day;
+  const entry = entryFor(day);
+  const note = $("day-note");
+  const focused = document.activeElement === note;
+  if (state.noteDay !== day) {
+    note.value = entry.body || "";
+    state.noteDay = day;
+    autosizeNote();
+  } else if (!focused && note.value !== (entry.body || "")) {
+    note.value = entry.body || "";
+    autosizeNote();
+  }
+  renderMood(day);
+  $("note-conflict").hidden = !entry.conflict;
+  const loading = !entry.loaded && Boolean(state.settings.token) && navigator.onLine !== false;
+  $("day-note").disabled = day > todayISO() || loading;
+  for (const button of $("mood-picker").querySelectorAll("button")) {
+    button.disabled = day > todayISO() || loading;
+  }
+  renderNoteStatus();
+  if (!entry.loaded) ensureJournalDay(day);
+}
+
+function setMood(value) {
+  const day = state.day;
+  if (day > todayISO()) return;
+  flushNote();
+  const entry = entryFor(day);
+  const next = entry.mood === value ? null : value;
+  state.journal.entries[day] = touchEntry(entry, { mood: next, conflict: false });
+  rememberNoteDate(day, hasJournalContent(state.journal.entries[day]));
+  persist();
+  renderMood(day);
+  renderNoteStatus();
+  scheduleSync();
+}
+
+let noteTimer = 0;
+function scheduleNoteSave() {
+  state.noteSaving = true;
+  renderNoteStatus();
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => flushNote(), 500);
+}
+
+function flushNote() {
+  clearTimeout(noteTimer);
+  const day = state.noteDay || state.day;
+  const note = $("day-note");
+  if (!note || day > todayISO()) {
+    state.noteSaving = false;
+    return;
+  }
+  const body = note.value;
+  const entry = entryFor(day);
+  state.noteSaving = false;
+  if ((entry.body || "") === body) {
+    renderNoteStatus();
+    return;
+  }
+  if (!entry.loaded && !String(body).trim() && !entry.dirty) {
+    renderNoteStatus();
+    return;
+  }
+  state.journal.entries[day] = touchEntry(entry, { body, conflict: false });
+  rememberNoteDate(day, hasJournalContent(state.journal.entries[day]));
+  persist();
+  renderNoteStatus();
+  scheduleSync();
+}
+
+async function ensureJournalDay(day) {
+  if (!day || day > todayISO()) return;
+  const entry = entryFor(day);
+  if (!state.settings.token || navigator.onLine === false) {
+    if (!entry.loaded) {
+      state.journal.entries[day] = { ...entry, loaded: true };
+      persist();
+      if (state.view === "today" && state.day === day) renderJournal();
+      if (state.view === "calendar" && state.selectedDay === day) renderDetail();
+    }
+    return;
+  }
+  if (entry.loaded || entry.dirty) return;
+  if (loadingDays.has(day)) return;
+  loadingDays.add(day);
+  try {
+    state.journal = await pullJournalDay(state.settings, state.journal, day);
+    persist();
+    if (state.view === "today" && state.day === day) renderJournal();
+    if (state.view === "calendar") renderCalendar();
+  } catch (err) {
+    const current = entryFor(day);
+    if (!current.loaded) {
+      state.journal.entries[day] = { ...current, loaded: true };
+      persist();
+    }
+    if (err.status !== 0) setStatus("error", err.message || "No se pudo cargar la nota.");
+    if (state.view === "today" && state.day === day) renderJournal();
+  } finally {
+    loadingDays.delete(day);
+  }
 }
 
 function renderToday() {
@@ -137,6 +346,7 @@ function renderToday() {
       : "No había propósitos activos este día.";
   $("today-bar").style.width = `${Math.round((score.ratio || 0) * 100)}%`;
   renderDayList($("today-list"), state.day);
+  renderJournal();
 }
 
 function renderDayList(root, day) {
@@ -193,6 +403,7 @@ function renderCalendar() {
       weekdays.append(label);
     }
   }
+  const noted = datesWithNotes(state.journal);
   const cal = $("calendar");
   cal.replaceChildren();
   const weeks = yearGrid(state.year);
@@ -215,19 +426,23 @@ function renderCalendar() {
       const score = dayScore(state.cache.data, day);
       cell.dataset.level = String(score.level);
       cell.dataset.day = day;
-      cell.title = `${formatLong(day)} · ${score.applicable ? `${score.done}/${score.applicable}` : "sin datos"}`;
+      const noteBit = noted.has(day) ? " · con nota" : "";
+      cell.title = `${formatLong(day)} · ${score.applicable ? `${score.done}/${score.applicable}` : "sin datos"}${noteBit}`;
       cell.setAttribute("aria-label", cell.title);
       if (day === today) cell.classList.add("today");
       if (day === state.selectedDay) cell.classList.add("selected");
+      if (noted.has(day)) cell.classList.add("has-note");
       if (day > today) cell.disabled = true;
       cell.addEventListener("click", () => {
         state.selectedDay = day;
         renderCalendar();
+        ensureJournalDay(day);
       });
       cal.append(cell);
     });
   });
   renderDetail();
+  ensureJournalDay(state.selectedDay);
 }
 
 function renderDetail() {
@@ -257,6 +472,7 @@ function renderDetail() {
   list.className = "list detail-list";
   renderDayList(list, day);
   root.append(list);
+  root.append(detailJournal(day));
   const open = document.createElement("button");
   open.type = "button";
   open.className = "btn detail-open";
@@ -266,6 +482,41 @@ function renderDetail() {
     showView("today");
   });
   root.append(open);
+}
+
+function detailJournal(day) {
+  const wrap = document.createElement("div");
+  wrap.className = "detail-journal";
+  const entry = entryFor(day);
+  if (!entry.loaded && state.settings.token && navigator.onLine !== false) {
+    const loading = document.createElement("p");
+    loading.className = "hint";
+    loading.textContent = "Cargando nota…";
+    wrap.append(loading);
+    return wrap;
+  }
+  const mood = moodInfo(entry.mood);
+  if (mood) {
+    const line = document.createElement("p");
+    line.className = "detail-mood";
+    line.textContent = `${mood.emoji} ${mood.label}`;
+    wrap.append(line);
+  }
+  if (entry.conflict) {
+    const warn = document.createElement("p");
+    warn.className = "conflict-banner";
+    warn.textContent = "Esta nota se fusionó con otra versión. Ábrela para revisarla.";
+    wrap.append(warn);
+  }
+  const note = document.createElement("p");
+  note.className = entry.body?.trim() ? "detail-note" : "hint";
+  note.textContent = entry.body?.trim()
+    ? entry.body
+    : mood
+      ? "Sin texto en la nota."
+      : "Sin nota este día.";
+  wrap.append(note);
+  return wrap;
 }
 
 function renderPurposes() {
@@ -371,25 +622,27 @@ function render() {
   if (state.view === "purposes") renderPurposes();
 }
 
+function goDay(day) {
+  flushNote();
+  state.day = day;
+  state.noteDay = null;
+  renderToday();
+}
+
 function bind() {
   document.querySelector(".nav").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-go]");
     if (button) showView(button.dataset.go);
   });
   $("prev-day").addEventListener("click", () => {
-    state.day = addDays(state.day, -1);
-    renderToday();
+    goDay(addDays(state.day, -1));
   });
   $("next-day").addEventListener("click", () => {
     const next = addDays(state.day, 1);
-    if (next <= todayISO()) {
-      state.day = next;
-      renderToday();
-    }
+    if (next <= todayISO()) goDay(next);
   });
   $("go-today").addEventListener("click", () => {
-    state.day = todayISO();
-    renderToday();
+    goDay(todayISO());
   });
   $("prev-year").addEventListener("click", () => {
     state.year -= 1;
@@ -399,18 +652,19 @@ function bind() {
     state.year += 1;
     renderCalendar();
   });
+  $("day-note").addEventListener("input", () => {
+    autosizeNote();
+    scheduleNoteSave();
+  });
+  $("day-note").addEventListener("blur", () => flushNote());
   window.addEventListener("keydown", (event) => {
     if (state.view !== "today") return;
     if (event.target.matches("input, textarea")) return;
     if (event.key === "ArrowLeft") {
-      state.day = addDays(state.day, -1);
-      renderToday();
+      goDay(addDays(state.day, -1));
     } else if (event.key === "ArrowRight") {
       const next = addDays(state.day, 1);
-      if (next <= todayISO()) {
-        state.day = next;
-        renderToday();
-      }
+      if (next <= todayISO()) goDay(next);
     }
   });
   $("sync-pill").addEventListener("click", () => runSync());
@@ -452,7 +706,9 @@ function bind() {
     setStatus("local", "Token olvidado. Los datos locales se conservan.");
   });
   window.addEventListener("online", () => runSync());
+  window.addEventListener("pagehide", () => flushNote());
   document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushNote();
     if (document.visibilityState === "visible") {
       const today = todayISO();
       if (state.day > today) state.day = today;
@@ -475,7 +731,7 @@ function boot() {
   bind();
   fillSettings();
   if (!state.settings.token) setStatus("local", "Sin token: los datos se quedan en este dispositivo.");
-  else setStatus(state.cache.dirty ? "pending" : "synced", "");
+  else setStatus(combinedDirty() ? "pending" : "synced", "");
   render();
   registerWorker();
   runSync();

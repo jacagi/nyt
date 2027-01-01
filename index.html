@@ -51,6 +51,17 @@
         <button type="button" class="btn" id="go-today">Ir a hoy</button>
       </div>
       <div class="list" id="today-list"></div>
+      <section class="journal" id="today-journal" aria-labelledby="journal-title">
+        <div class="journal-head">
+          <h3 id="journal-title">Nota del día</h3>
+          <span class="note-status" id="note-status">Guardado</span>
+        </div>
+        <div class="mood" id="mood-picker" role="group" aria-label="Estado de ánimo"></div>
+        <p class="conflict-banner" id="note-conflict" hidden>Esta nota se fusionó con otra versión. Revisa el texto y deja uno solo.</p>
+        <label class="note-label" for="day-note">Escribe lo que quieras recordar de este día
+          <textarea id="day-note" rows="6" maxlength="20000" placeholder="Cómo fue el día, ideas, lo que no quieres olvidar…"></textarea>
+        </label>
+      </section>
     </section>
 
     <section class="view" id="view-calendar" data-view="calendar">
@@ -75,6 +86,8 @@
         <i class="swatch l4"></i>
         <i class="swatch l5"></i>
         Más
+        <i class="swatch note-mark" title="Tiene nota"></i>
+        Nota
       </div>
       <div class="detail" id="day-detail">
         <p class="hint">Toca un día para ver el detalle y corregir marcas.</p>
@@ -118,7 +131,7 @@
         </div>
       </form>
       <p class="hint" id="settings-status"></p>
-      <p class="hint">El día se calcula en Europe/Madrid. Sin token o sin red, la app usa la caché local y sube los cambios al recuperar la conexión.</p>
+      <p class="hint">El día se calcula en Europe/Madrid. Sin token o sin red, la app usa la caché local y sube los cambios al recuperar la conexión. Las notas diarias van en <code>journal/AAAA-MM-DD.md</code> del mismo repositorio de datos.</p>
     </section>
   </div>
 
