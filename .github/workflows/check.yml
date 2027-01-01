@@ -1,0 +1,27 @@
+name: Comprobar la app
+
+on:
+  pull_request:
+    branches: [master]
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run offline checks
+        run: node tools/check.mjs
+      - name: Token must not be committed
+        run: |
+          if grep -R --exclude-dir=.git --exclude-dir=node_modules -E 'github_pat_[A-Za-z0-9_]{20,}|ghp_[A-Za-z0-9]{20,}' .; then
+            echo "A GitHub token-looking string is in the repository."
+            exit 1
+          fi
