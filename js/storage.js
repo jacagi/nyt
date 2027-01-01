@@ -1,5 +1,6 @@
 /** Device-only persistence. The GitHub token never leaves localStorage. */
 
+import { emptyJournal, normalizeJournal } from "./journal.js";
 import { emptyData, normalize } from "./model.js";
 
 const PREFIX = "nyt.";
@@ -98,6 +99,27 @@ export function saveCache(cache) {
       sha: cache.sha,
       dirty: Boolean(cache.dirty),
       syncedAt: cache.syncedAt,
+    }),
+  );
+}
+
+export function loadJournal() {
+  try {
+    const raw = read("journal");
+    if (!raw) return emptyJournal();
+    return normalizeJournal(JSON.parse(raw));
+  } catch {
+    return emptyJournal();
+  }
+}
+
+export function saveJournal(journal) {
+  const normalized = normalizeJournal(journal);
+  write(
+    "journal",
+    JSON.stringify({
+      entries: normalized.entries,
+      index: normalized.index,
     }),
   );
 }
